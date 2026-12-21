@@ -1,0 +1,14 @@
+# Generado
+__pycache__/
+*.pyc
+*.log
+*.tmp
+
+# Credenciales y configuración local
+.env*
+.claude/
+
+# Editor / sistema
+*.swp
+*~
+.DS_Store
