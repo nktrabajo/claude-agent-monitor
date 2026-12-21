@@ -5,6 +5,7 @@
     python3 tools/demo.py --capturas CARPETA    guarda horizontal.png y vertical.png y termina
 """
 import atexit
+import math
 import os
 import shutil
 import sys
@@ -78,10 +79,27 @@ class Demo(QObject):
         self.foto.emit(AGENTES)
 
 
+class MedidorDemo:
+    """Dos minutos de recursos inventados: una prueba pesada que llena la RAM y termina."""
+    n = 0
+
+    def medir(self):
+        i, self.n = self.n, self.n + 1
+        onda = (math.sin(i / 3.1) + math.sin(i / 1.7) + 2) / 4
+        carga = min(1, i / 85) if i < 95 else .35
+        gb = 1024 ** 3
+        return {"t": float(i), "cpu": 18 + 60 * carga * (.6 + .4 * onda), "nucleos": 8, "ram": 30 + 54 * carga,
+                "ram_usada": (30 + 54 * carga) / 100 * 32 * gb, "ram_total": 32 * gb, "swap": 4 + 9 * carga,
+                "swap_usada": (4 + 9 * carga) / 100 * 8 * gb, "swap_total": 8 * gb, "baja": 3.2e6 * onda ** 3,
+                "sube": 6e5 * (1 - onda), "lee": 2.1e7 * onda ** 4, "escribe": 4.4e7 * carga * (1 - onda) ** 2}
+
+
 def main():
     app = QApplication(sys.argv[:1])
     app.setStyle("Fusion")
-    v = ventana.Ventana(Demo())
+    v = ventana.Ventana(Demo(), medidor=MedidorDemo(), avisar=lambda *_: None)
+    for _ in range(118):
+        v.recursos.medir()
     v.show()
     if "--capturas" not in sys.argv:
         return app.exec()

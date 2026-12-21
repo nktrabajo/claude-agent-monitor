@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLa
 
 from ..agentes.recolector import CAIDO, ESPERA, LIBRE, NOMBRES, PEGADO, TRABAJANDO, Recolector, cola_de_salida, duracion
 from ..core.logger import get_logger
+from .recursos import Recursos
 
 CADA_MS = 2500
 SIN_NOTICIAS = 15           # si el recolector no contesta en este rato, la ventana lo dice: no puede mentir ella también
@@ -196,7 +197,7 @@ def detalle_html(a, abiertos):
 class Ventana(QWidget):
     pedir = Signal()
 
-    def __init__(self, trabajador=None):
+    def __init__(self, trabajador=None, **recursos):
         super().__init__()
         self.setWindowTitle("Claude Agent Monitor")
         self.ajustes = QSettings("ITCorp", "ClaudeAgentMonitor")
@@ -233,6 +234,8 @@ class Ventana(QWidget):
         self.division.setChildrenCollapsible(False)
         fuera = QVBoxLayout(self)
         fuera.setContentsMargins(12, 10, 12, 12)
+        self.recursos = Recursos(**recursos)
+        fuera.addWidget(self.recursos)
         fuera.addLayout(arriba)
         fuera.addWidget(self.division, 1)
 
@@ -287,7 +290,9 @@ class Ventana(QWidget):
             partes.append("<b style='color:%s'>El monitor no logra leer desde hace %s: lo que se ve es viejo</b>"
                           % (COLOR[PEGADO], duracion(edad)))
         self.resumen.setText("&nbsp;&nbsp;&nbsp;".join(partes) or "No hay agentes abiertos")
-        self.setWindowTitle(("(%d pegado) " % n[PEGADO] if n.get(PEGADO) else "") + "Claude Agent Monitor")
+        alarmas = self.recursos.vigia.alarmas()
+        self.setWindowTitle(("⚠ %s · " % ", ".join(alarmas) if alarmas else "") +
+                            ("(%d pegado) " % n[PEGADO] if n.get(PEGADO) else "") + "Claude Agent Monitor")
 
     def _pintar(self):
         self._pintar_resumen()
@@ -365,6 +370,7 @@ class Ventana(QWidget):
     def closeEvent(self, ev):
         self.ajustes.setValue("ventana", self.saveGeometry())
         self.reloj.stop()
+        self.recursos.reloj.stop()
         self.hilo.quit()
         self.hilo.wait(3000)
         super().closeEvent(ev)

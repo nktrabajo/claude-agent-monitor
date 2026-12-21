@@ -237,7 +237,7 @@ class Pantalla(Base):
                     ruta=os.path.join(self.d, "projects/-y", otra + ".jsonl"))
         with open(os.path.join(self.d, "sessions", "2.json"), "w") as f:
             json.dump({"pid": os.getpid(), "sessionId": otra, "name": "otra", "status": "idle", "cwd": "/y"}, f)
-        w = v.Ventana(trab)
+        w = v.Ventana(trab, avisar=lambda *_: None)     # una prueba no manda avisos de verdad
         try:
             w.show()
             fin = time.time() + 8
@@ -255,12 +255,159 @@ class Pantalla(Base):
                 w.resize(*tam)
                 app.processEvents()
                 self.assertEqual(w.division.orientation(), lado)
+            self.assertGreaterEqual(len(w.recursos.puntos), 1)      # los gráficos de arriba miden el equipo real
+            self.assertEqual(w.recursos.columnas, 5)
             w.ultima_foto = time.time() - 60
             w._pintar_resumen()
             self.assertIn("no logra leer", w.resumen.text())
         finally:
             w.close()
             w.ajustes.sync()        # si no, Qt lo escribe después de borrar la carpeta de la prueba
+
+
+class Recursos(unittest.TestCase):
+    """Los gráficos de CPU, RAM, swap, red y disco."""
+
+    def test_mide_lo_que_de_verdad_se_escribe_en_disco(self):
+        from src.equipo.medidor import Medidor
+        carpeta = os.path.dirname(os.path.realpath(__file__))
+        # En disco local: /tmp puede ser RAM y el proyecto puede estar en un montaje de red.
+        carpeta = os.path.expanduser("~/.cache") if os.path.isdir(os.path.expanduser("~/.cache")) else carpeta
+        m = Medidor()
+        self.assertIsNone(m.medir()["escribe"])         # la primera no tiene con qué comparar
+        with tempfile.NamedTemporaryFile(dir=carpeta) as f:
+            f.write(os.urandom(40 << 20))
+            f.flush()
+            os.fsync(f.fileno())
+            p = m.medir()
+        self.assertGreater(p["escribe"], 1 << 20)
+        self.assertTrue(0 < p["ram"] < 100 and 0 <= p["cpu"] <= 100)
+
+    def test_velocidad_por_tiempo_real_y_sin_negativos(self):
+        from src.equipo.medidor import Medidor
+        reloj = iter([0.0, 10.0, 12.0])
+        m = Medidor(lambda: next(reloj))
+        cuentas = iter([(0, 0, 0, 0), (1000, 50, 0, 20), (400, 50, 0, 40)])
+        m._contadores = lambda: next(cuentas)
+        m.medir()
+        p = m.medir()
+        self.assertEqual([p[k] for k in ("baja", "sube", "escribe")], [100, 5, 2])  # 10 s sin medir, no 1
+        p = m.medir()
+        self.assertEqual([p[k] for k in ("baja", "escribe")], [0, 10])              # contador reiniciado
+
+    def test_no_cuenta_dos_veces_la_vpn(self):
+        from collections import namedtuple
+        from src.equipo import medidor
+        C = namedtuple("C", "a b")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "eth0", "device"))
+            os.makedirs(os.path.join(d, "tun0"))
+            c = {"eth0": C(10, 1), "tun0": C(9, 1), "lo": C(500, 500)}
+            self.assertEqual(medidor._sumar(c, d, "a", "b", ("lo",)), (10, 1))
+            # Una máquina sin tarjeta física (contenedor): lo que haya, menos el loopback.
+            self.assertEqual(medidor._sumar({"veth0": C(3, 4), "lo": C(5, 5)}, d, "a", "b", ("lo",)), (3, 4))
+
+    def test_avisa_una_vez_y_solo_con_peligro_sostenido(self):
+        from src.equipo import alertas as al
+        avisos = []
+        v = al.Vigia(lambda k, p: avisos.append((k, p["t"])))
+        reloj = [0]
+
+        def pasar(segundos, cpu=10, ram=40, swap=0):
+            for _ in range(segundos):
+                v.mirar({"t": reloj[0], "cpu": cpu, "ram": ram, "swap": swap})
+                reloj[0] += 1
+        pasar(3, ram=95)
+        pasar(5)
+        self.assertEqual((avisos, v.nivel["ram"]), ([], al.NORMAL))     # un pico de 3 s no avisa
+        pasar(60, ram=95)
+        self.assertEqual([k for k, _ in avisos], ["ram"])               # y uno sostenido, una sola vez
+        pasar(1, ram=87)
+        self.assertEqual(v.nivel["ram"], al.ALARMA)                     # en el borde no parpadea
+        pasar(20, ram=50)
+        self.assertEqual((v.nivel["ram"], v.alarmas()), (al.NORMAL, []))
+        pasar(60, ram=95)
+        self.assertEqual(len(avisos), 1)                                # sube y baja: no repite antes de 5 min
+        pasar(300, ram=95)
+        self.assertEqual(len(avisos), 2)
+        pasar(10, swap=85)
+        self.assertEqual(avisos[-1][0], "swap")
+        pasar(20)
+        n = len(avisos)
+        pasar(200, cpu=100)
+        self.assertEqual((len(avisos), v.nivel["cpu"]), (n, al.AVISO))  # 3 min de CPU: amarillo, sin aviso
+        pasar(1, cpu=60)                                                # un instante de respiro no cuenta
+        pasar(130, cpu=100)
+        self.assertEqual((avisos[-1][0], v.nivel["cpu"]), ("cpu", al.ALARMA))
+        v.mirar({"t": reloj[0], "cpu": 0, "ram": 10, "swap": None})     # equipo sin swap
+
+    def test_el_aviso_de_escritorio(self):
+        from src.equipo import alertas as al
+        with tempfile.TemporaryDirectory() as d:
+            falso = os.path.join(d, "notify-send")
+            with open(falso, "w") as f:
+                f.write('#!/bin/sh\nprintf "%s\\n" "$@" > "$0.tmp"; mv "$0.tmp" "$0.visto"\n')
+            os.chmod(falso, 0o755)
+            antes, os.environ["PATH"] = os.environ["PATH"], d + ":" + os.environ["PATH"]
+            try:
+                al.avisar_escritorio("ram", {"ram": 93, "ram_usada": 58 * 1024 ** 3, "ram_total": 62 * 1024 ** 3})
+                fin = time.time() + 15
+                while not os.path.exists(falso + ".visto") and time.time() < fin:
+                    time.sleep(0.05)
+            finally:
+                os.environ["PATH"] = antes
+            with open(falso + ".visto") as f:
+                visto = f.read()
+        for parte in ("--urgency=critical", "93 % en uso", "Quedan 4,0 GB disponibles.", "Lo que más usa: "):
+            self.assertIn(parte, visto)
+
+    def test_textos_huecos_y_avisos(self):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QApplication
+        from src.ui import recursos as r
+        app = QApplication.instance() or QApplication([])
+        self.assertEqual([r.tamano(x) for x in (0, 2048, 1.5 * 1024 ** 2, 64 * 1024 ** 3, 1010 * 1024)],
+                         ["0 B", "2 KB", "1,5 MB", "64,0 GB", "1,0 MB"])
+        base = {"cpu": 5, "nucleos": 4, "ram": 50, "ram_usada": 1, "ram_total": 2, "swap": None, "swap_usada": 0,
+                "swap_total": 0, "baja": None, "sube": None, "lee": 0, "escribe": 9e9}
+
+        class Falso:
+            fotos = [dict(base, t=0), dict(base, t=1), dict(base, t=30, ram=85), dict(base, t=31, ram=95), OSError("x"),
+                     dict(base, t=200)]
+
+            def medir(self):
+                p = self.fotos.pop(0)
+                if isinstance(p, Exception):
+                    raise p
+                return p
+        avisos = []
+        w = r.Recursos(Falso(), lambda k, p: avisos.append(k))
+        w.reloj.stop()
+        cpu, ram, swap, red, disco = w.graficos
+        for _ in range(2):
+            w.medir()
+        self.assertEqual((ram.nivel, cpu.nivel), (r.AVISO, r.NORMAL))
+        w.medir()
+        self.assertEqual(len(cpu._tramos("cpu", QRectF(0, 0, 100, 40), 100)), 2)    # el hueco de 29 s corta la línea
+        self.assertEqual(swap.valor(w.puntos[-1])[0][2], "no hay")
+        self.assertGreaterEqual(disco.tope(), 9e9)
+        self.assertEqual([r.tamano(r.escala(x, 128 * 1024)) for x in (0, 3e5, 5e6)], ["128 KB", "512 KB", "8,0 MB"])
+        original, r.get_logger = r.get_logger, lambda: type("L", (), {"error": lambda *a: None})()
+        try:
+            w.medir()                                   # una lectura que falla no rompe la ventana
+        finally:
+            r.get_logger = original
+        self.assertEqual(len(w.puntos), 4)
+        w.medir()
+        self.assertEqual(len(w.puntos), 1)              # lo de hace más de dos minutos se suelta
+        for ancho, columnas in ((1800, 5), (500, 3)):
+            w.resize(ancho, 200)
+            w.show()
+            app.processEvents()
+            self.assertEqual(w.columnas, columnas)
+            w.grab()
+        w.close()
 
 
 if __name__ == "__main__":

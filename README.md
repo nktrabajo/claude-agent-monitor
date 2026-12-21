@@ -78,6 +78,27 @@ your distribution, `pip install PySide6 psutil` inside a virtual environment wor
 `--texto 50` watches for 50 seconds before printing. A stuck command can't be reported until it has
 been observed for about 45 seconds, and the same applies when you open the window.
 
+### The charts at the top
+
+CPU, RAM, swap, network (*Red*) and disk (*Disco*) for the last two minutes, sampled once per second. Hover
+to read the value at that moment.
+
+- A chart turns **yellow** or **red** as shown below. Red also sends a desktop notification (through
+  `notify-send`, package `libnotify-bin`) and shows in the window title.
+
+  | | Yellow | Red |
+  |---|---|---|
+  | RAM | 80% | 90% for 5 seconds |
+  | Swap | 50% | 80% for 5 seconds |
+  | CPU | 90% for 1 minute | 90% for 5 minutes |
+
+  You get one notification per episode, at least 5 minutes apart for the same resource, and only while the
+  window is open. Limits live in [`src/equipo/alertas.py`](src/equipo/alertas.py).
+- For network, ↓ is download and ↑ upload; for disk, L is read and E is write. The axis scales itself and
+  shows its maximum (*tope*).
+- Network and disk only add up physical devices, so VPN traffic is not counted twice.
+- If the machine freezes and there are no samples, the line breaks.
+
 ### What each state means
 
 | On screen | Meaning | When |
@@ -114,6 +135,7 @@ Every 2.5 seconds it combines:
 | `~/.claude/projects/*/<session>.jsonl` | Tool calls, results and messages |
 | `<session>/subagents/` | Subagents |
 | `~/.claude/jobs/*/state.json` | Whether a background agent is blocked |
+| `/proc` and `/sys` | Machine resources, every second |
 | `/proc` | Open commands, CPU, I/O and what each process is waiting for |
 
 Task names are optional. If `~/.local/share/trabajos/*.json` exists, the monitor also shows the

@@ -76,6 +76,27 @@ modo sirve `pip install PySide6 psutil` dentro de un entorno virtual.
 `--texto 50` observa durante 50 segundos antes de contestar. Un comando pegado no se puede señalar
 hasta haberlo observado unos 45 segundos, y lo mismo pasa al abrir la ventana.
 
+### Los gráficos de arriba
+
+CPU, RAM, swap, red y disco del equipo en los últimos dos minutos, una lectura por segundo. Al pasar el
+ratón se ve el valor de ese momento.
+
+- Un gráfico se pone **amarillo** o **rojo** según la tabla. El rojo también manda un aviso de escritorio
+  (con `notify-send`, del paquete `libnotify-bin`) y sale en el título de la ventana.
+
+  | | Amarillo | Rojo |
+  |---|---|---|
+  | RAM | 80 % | 90 % por 5 segundos |
+  | Swap | 50 % | 80 % por 5 segundos |
+  | CPU | 90 % por 1 minuto | 90 % por 5 minutos |
+
+  Es un aviso por episodio, con al menos 5 minutos entre dos del mismo recurso, y solo con la ventana
+  abierta. Los límites están en [`src/equipo/alertas.py`](src/equipo/alertas.py).
+- En red, ↓ es lo que baja y ↑ lo que sube; en disco, L es lectura y E es escritura. El eje se ajusta solo
+  y dice su tope.
+- Red y disco suman solo los aparatos físicos: lo que pasa por una VPN no se cuenta dos veces.
+- Si el equipo se congela y no hay lecturas, la línea se corta.
+
 ### Qué significa cada estado
 
 | Estado | Cuándo |
@@ -112,6 +133,7 @@ Cada 2,5 segundos junta:
 | `~/.claude/projects/*/<sesión>.jsonl` | Comandos, resultados y mensajes |
 | `<sesión>/subagents/` | Subagentes |
 | `~/.claude/jobs/*/state.json` | Si un agente de fondo está bloqueado |
+| `/proc` y `/sys` | Recursos del equipo, cada segundo |
 | `/proc` | Comandos abiertos, CPU, lecturas y escrituras, y qué espera cada proceso |
 
 El nombre de la tarea es opcional. Si existe `~/.local/share/trabajos/*.json`, el monitor muestra
